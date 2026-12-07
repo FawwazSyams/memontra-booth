@@ -378,7 +378,20 @@ class PrinterService {
     }
   }
 
-  /// Cari printer HP Ink Tank 115 atau printer default
+  /// Cek apakah printer merupakan printer virtual bawaan Windows (bukan printer fisik)
+  static bool _isVirtualPrinter(Printer p) {
+    final nameLower = p.name.toLowerCase();
+    return nameLower.contains('microsoft print to pdf') ||
+        nameLower.contains('xps') ||
+        nameLower.contains('onenote') ||
+        nameLower.contains('fax') ||
+        nameLower.contains('adobe pdf') ||
+        nameLower.contains('foxit') ||
+        nameLower.contains('nitro') ||
+        nameLower.contains('pdf24');
+  }
+
+  /// Cari printer fisik yang terdeteksi di Windows (prioritas Default Printer fisik, lalu printer fisik yang aktif)
   static Future<Printer?> findTargetPrinter({String? preferredName}) async {
     final printers = await getInstalledPrinters();
     if (printers.isEmpty) return null;
@@ -391,22 +404,28 @@ class PrinterService {
       }
     }
 
-    // Cari printer dengan kata kunci "115" atau "HP Ink Tank" atau "HP"
+    // 1. Jika Default Printer Windows adalah printer fisik (bukan virtual PDF/Fax), langsung pakai
     for (final p in printers) {
-      final nameLower = p.name.toLowerCase();
-      if (nameLower.contains('115') ||
-          (nameLower.contains('hp') && nameLower.contains('ink tank'))) {
+      if (p.isDefault && !_isVirtualPrinter(p)) {
         return p;
       }
     }
 
+    // 2. Cari printer fisik yang sedang tersedia / online (isAvailable)
     for (final p in printers) {
-      if (p.name.toLowerCase().contains('hp')) {
+      if (p.isAvailable && !_isVirtualPrinter(p)) {
         return p;
       }
     }
 
-    // Fallback ke printer default Windows
+    // 3. Fallback ke printer fisik mana saja yang terdeteksi
+    for (final p in printers) {
+      if (!_isVirtualPrinter(p)) {
+        return p;
+      }
+    }
+
+    // 4. Fallback terakhir ke printer default Windows atau printer pertama
     for (final p in printers) {
       if (p.isDefault) {
         return p;

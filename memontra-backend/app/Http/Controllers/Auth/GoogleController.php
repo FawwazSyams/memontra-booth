@@ -4,8 +4,12 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 
 class GoogleController extends Controller
@@ -32,7 +36,7 @@ class GoogleController extends Controller
     {
         try {
             $this->ensureGoogleConfig();
-            return Socialite::driver('google')->redirect();
+            return Socialite::driver('google')->stateless()->redirect();
         } catch (\Throwable $e) {
             Log::error('Google Redirect Error: ' . $e->getMessage());
             $frontendUrl = rtrim(env('FRONTEND_URL', env('APP_URL', 'https://momentrabooth.com')), '/');
@@ -40,51 +44,84 @@ class GoogleController extends Controller
         }
     }
 
-    public function callback()
+    public function callback(Request $request)
     {
         $frontendUrl = rtrim(env('FRONTEND_URL', env('APP_URL', 'https://momentrabooth.com')), '/');
 
         try {
             $this->ensureGoogleConfig();
 
-            // Ambil data user dari Google
-            $googleUser = Socialite::driver('google')->user();
+            // Gunakan stateless() agar kebal dari masalah session cookie drop di Safari & Chrome ITP
+            try {
+                $googleUser = Socialite::driver('google')->stateless()->user();
+            } catch (\Throwable $e) {
+                $googleUser = Socialite::driver('google')->user();
+            }
 
             if (!$googleUser || !$googleUser->getEmail()) {
+                Log::warning('Google Callback: Email tidak ditemukan dari response Google');
                 return redirect($frontendUrl . '/login?error=google_email_not_provided');
             }
 
-            // Cari user berdasarkan email atau google_id
-            $user = User::where('email', $googleUser->getEmail())
-                ->orWhere('google_id', $googleUser->getId())
-                ->first();
+            $email = strtolower(trim($googleUser->getEmail()));
+            $googleId = (string) $googleUser->getId();
+            $name = $googleUser->getName() ?: explode('@', $email)[0];
 
-            if (!$user) {
-                // Buat akun baru jika belum terdaftar
-                $user = User::create([
-                    'name' => $googleUser->getName() ?? 'Pengguna Google',
-                    'email' => $googleUser->getEmail(),
-                    'google_id' => $googleUser->getId(),
-                    'password' => null,
-                    'email_verified_at' => now(), // Otomatis terverifikasi via Google OAuth
-                ]);
-            } else {
-                // Update info google_id dan verifikasi email jika sudah ada
-                $user->update([
-                    'google_id' => $googleUser->getId(),
-                    'email_verified_at' => $user->email_verified_at ?? now(),
-                ]);
+            // Cek ketersediaan kolom google_id di database
+            $hasGoogleIdCol = false;
+            try {
+                $hasGoogleIdCol = Schema::hasColumn('users', 'google_id');
+                if (!$hasGoogleIdCol) {
+                    Schema::table('users', function ($table) {
+                        $table->string('google_id')->nullable()->after('email');
+                    });
+                    $hasGoogleIdCol = true;
+                }
+            } catch (\Throwable $ex) {
+                // Lewati jika user database cPanel tidak memiliki hak DDL ALTER
             }
 
-            // Loginkan user ke sistem Laravel session (remember = true)
-            Auth::login($user, true);
+            // Cari user terdaftar
+            $user = null;
+            if ($hasGoogleIdCol) {
+                $user = User::where('google_id', $googleId)->orWhere('email', $email)->first();
+            } else {
+                $user = User::where('email', $email)->first();
+            }
 
-            // Redirect balik ke React Frontend
+            if (!$user) {
+                // Buat akun baru dengan password acak terenkripsi (mencegah error MySQL Column password cannot be null)
+                $userData = [
+                    'name' => $name,
+                    'email' => $email,
+                    'password' => Hash::make(Str::random(32)),
+                    'email_verified_at' => now(), // Otomatis terverifikasi via Google OAuth
+                ];
+                if ($hasGoogleIdCol) {
+                    $userData['google_id'] = $googleId;
+                }
+                $user = User::create($userData);
+            } else {
+                // Update email_verified_at jika belum terverifikasi
+                $updateData = [
+                    'email_verified_at' => $user->email_verified_at ?? now(),
+                ];
+                if ($hasGoogleIdCol) {
+                    $updateData['google_id'] = $googleId;
+                }
+                $user->update($updateData);
+            }
+
+            // Login-kan user ke sistem Laravel session
+            Auth::login($user, true);
+            $request->session()->regenerate();
+
+            // Redirect sukses ke dashboard / beranda
             return redirect($frontendUrl . '/?login=google_success');
 
         } catch (\Throwable $e) {
-            Log::error('Google Callback Error: ' . $e->getMessage());
-            return redirect($frontendUrl . '/login?error=google_auth_failed');
+            Log::error('Google Callback Error: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+            return redirect($frontendUrl . '/login?error=google_auth_failed&msg=' . urlencode(substr($e->getMessage(), 0, 80)));
         }
     }
 }

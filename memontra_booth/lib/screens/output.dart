@@ -76,7 +76,7 @@ class _OutputScreenState extends State<OutputScreen> {
     });
   }
 
-  /// Menyiapkan dokumen 4R dan langsung mengirim ke printer fisik (HP Ink Tank 115)
+  /// Menyiapkan dokumen 4R dan langsung mengirim ke printer fisik yang terdeteksi di Windows
   Future<void> _initAndTriggerPrint() async {
     if (_isPrinting) return;
     setState(() {
@@ -117,10 +117,10 @@ class _OutputScreenState extends State<OutputScreen> {
       if (!mounted) return;
       setState(() {
         _printProgress = 0.65;
-        _printStatusMessage = 'Mencari printer HP Ink Tank 115...';
+        _printStatusMessage = 'Mendeteksi printer yang terhubung di Windows...';
       });
 
-      // 3. Deteksi printer HP Ink Tank 115 atau printer default Windows
+      // 3. Deteksi otomatis printer fisik yang terhubung / default di Windows
       if (kIsWeb) {
         if (!mounted) return;
         setState(() {
@@ -133,7 +133,7 @@ class _OutputScreenState extends State<OutputScreen> {
         return;
       }
 
-      final printer = await PrinterService.findTargetPrinter(preferredName: '115');
+      final printer = await PrinterService.findTargetPrinter();
       _detectedPrinter = printer;
 
       if (printer != null) {
@@ -170,7 +170,7 @@ class _OutputScreenState extends State<OutputScreen> {
           _isPrinting = false;
           _isPrintFinished = false;
           _printStatusMessage =
-              'Printer belum terdeteksi. Pastikan kabel USB HP Ink Tank 115 terhubung.';
+              'Printer belum terdeteksi. Pastikan kabel USB printer terhubung & menyala.';
         });
       }
     } catch (e) {
@@ -191,11 +191,12 @@ class _OutputScreenState extends State<OutputScreen> {
       return;
     }
 
+    final printerName = _detectedPrinter?.name ?? 'printer';
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Mengirim salinan cetak ke printer HP Ink Tank 115...'),
+      SnackBar(
+        content: Text('Mengirim salinan cetak ke $printerName...'),
         backgroundColor: AppTheme.primary,
-        duration: Duration(seconds: 2),
+        duration: const Duration(seconds: 2),
       ),
     );
 
@@ -821,7 +822,7 @@ class _OutputScreenState extends State<OutputScreen> {
                                         Text(
                                           _isPrintFinished
                                               ? 'Pencetakan Selesai!'
-                                              : 'Mencetak ke HP Ink Tank 115',
+                                              : 'Mencetak ke ${_detectedPrinter?.name ?? 'Printer'}',
                                           style: const TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.bold,
